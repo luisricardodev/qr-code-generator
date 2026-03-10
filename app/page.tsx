@@ -163,6 +163,35 @@ function generatePixString(pixData: PixData): string {
   return pixString
 }
 
+function escapeWifiValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/([;,:"])/g, "\\$1")
+}
+
+function generateWifiString(wifiData: WifiData): string {
+  const ssid = escapeWifiValue(wifiData.ssid.trim())
+  if (!ssid) {
+    throw new Error("SSID is required")
+  }
+
+  const security = wifiData.security
+  let wifiString = `WIFI:T:${security};S:${ssid};`
+
+  if (security !== "nopass") {
+    const password = escapeWifiValue(wifiData.password)
+    if (!password) {
+      throw new Error("Password is required for secured networks")
+    }
+    wifiString += `P:${password};`
+  }
+
+  if (wifiData.hidden) {
+    wifiString += "H:true;"
+  }
+
+  wifiString += ";"
+  return wifiString
+}
+
 // Interface para os dados do PIX
 interface PixData {
   nome: string
@@ -171,6 +200,13 @@ interface PixData {
   valor: string
   cidade: string
   descricao: string
+}
+
+interface WifiData {
+  ssid: string
+  password: string
+  security: string
+  hidden: boolean
 }
 
 export default function QRCodeGenerator() {
@@ -193,6 +229,14 @@ export default function QRCodeGenerator() {
   const [pixQRCode, setPixQRCode] = useState("")
   const [pixCopied, setPixCopied] = useState(false)
   const [pixError, setPixError] = useState("")
+  const [wifiData, setWifiData] = useState<WifiData>({
+    ssid: "",
+    password: "",
+    security: "WPA",
+    hidden: false,
+  })
+  const [wifiQRCode, setWifiQRCode] = useState("")
+  const [wifiError, setWifiError] = useState("")
 
   // Estados para estilização e configuração
   const [color, setColor] = useState("#000000")
@@ -210,6 +254,7 @@ export default function QRCodeGenerator() {
   const qrCodeRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pixQrCodeRef = useRef<HTMLDivElement>(null)
+  const wifiQrCodeRef = useRef<HTMLDivElement>(null)
 
   // Carrega a preferência de modo escuro
   useEffect(() => {
@@ -242,6 +287,17 @@ export default function QRCodeGenerator() {
             console.error(error)
           }
         }
+      } else if (activeTab === "wifi") {
+        if (wifiData.ssid && (wifiData.security === "nopass" || wifiData.password)) {
+          try {
+            const wifiString = generateWifiString(wifiData)
+            setWifiQRCode(wifiString)
+            setWifiError("")
+          } catch (error) {
+            setWifiError("Erro ao gerar QR code Wi-Fi. Verifique os dados informados.")
+            console.error(error)
+          }
+        }
       } else if (url) {
         setQRCode(url)
       }
@@ -257,6 +313,7 @@ export default function QRCodeGenerator() {
     logoSize,
     logoEnabled,
     pixData,
+    wifiData,
     activeTab,
   ])
 
@@ -306,6 +363,24 @@ export default function QRCodeGenerator() {
     }, 300)
   }
 
+  const generateWifiQRCode = (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsGenerating(true)
+    setWifiError("")
+
+    setTimeout(() => {
+      try {
+        const wifiString = generateWifiString(wifiData)
+        setWifiQRCode(wifiString)
+      } catch (error) {
+        setWifiError("Erro ao gerar QR code Wi-Fi. Verifique os dados informados.")
+        console.error(error)
+      } finally {
+        setIsGenerating(false)
+      }
+    }, 300)
+  }
+
   // Manipula o upload de logo
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -344,9 +419,13 @@ export default function QRCodeGenerator() {
     setPixData((prev) => ({ ...prev, [field]: value }))
   }
 
+  const handleWifiDataChange = <K extends keyof WifiData>(field: K, value: WifiData[K]) => {
+    setWifiData((prev) => ({ ...prev, [field]: value }))
+  }
+
   // Faz o download do QR code
   const downloadQRCode = () => {
-    const ref = activeTab === "pix" ? pixQrCodeRef : qrCodeRef
+    const ref = activeTab === "pix" ? pixQrCodeRef : activeTab === "wifi" ? wifiQrCodeRef : qrCodeRef
     if (!ref.current) return
 
     const svgElement = ref.current.querySelector("svg")
@@ -380,7 +459,8 @@ export default function QRCodeGenerator() {
       // Create download link
       const downloadLink = document.createElement("a")
       downloadLink.href = pngUrl
-      downloadLink.download = activeTab === "pix" ? "pix-qrcode.png" : "qrcode.png"
+      downloadLink.download =
+        activeTab === "pix" ? "pix-qrcode.png" : activeTab === "wifi" ? "wifi-qrcode.png" : "qrcode.png"
       document.body.appendChild(downloadLink)
       downloadLink.click()
       document.body.removeChild(downloadLink)
@@ -430,8 +510,9 @@ export default function QRCodeGenerator() {
         </CardHeader>
         <CardContent className="pt-6">
           <Tabs defaultValue="basic" className="w-full" onValueChange={setActiveTab} value={activeTab}>
-            <TabsList className="grid grid-cols-4 mb-6">
+            <TabsList className="grid grid-cols-5 mb-6">
               <TabsTrigger value="basic">Básico</TabsTrigger>
+              <TabsTrigger value="wifi">Wi-Fi</TabsTrigger>
               <TabsTrigger value="pix">PIX</TabsTrigger>
               <TabsTrigger value="logo">Logo</TabsTrigger>
               <TabsTrigger value="advanced">Avançado</TabsTrigger>
@@ -475,6 +556,106 @@ export default function QRCodeGenerator() {
                     onClick={downloadQRCode}
                     className="flex-shrink-0"
                     disabled={!qrCode}
+                  >
+                    <Download className="h-4 w-4 mr-2" />
+                    Salvar
+                  </Button>
+                </div>
+              </form>
+            </TabsContent>
+
+            {/* Aba Wi-Fi */}
+            <TabsContent value="wifi" className="space-y-4">
+              <form onSubmit={generateWifiQRCode} className="space-y-4">
+                <div>
+                  <Label htmlFor="wifiSsid" className="text-sm font-medium">
+                    Nome da Rede (SSID)
+                  </Label>
+                  <Input
+                    id="wifiSsid"
+                    placeholder="Ex: MinhaRede"
+                    value={wifiData.ssid}
+                    onChange={(e) => handleWifiDataChange("ssid", e.target.value)}
+                    required
+                    className="w-full mt-1"
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="wifiSecurity" className="text-sm font-medium">
+                    Tipo de Segurança
+                  </Label>
+                  <Select value={wifiData.security} onValueChange={(value) => handleWifiDataChange("security", value)}>
+                    <SelectTrigger id="wifiSecurity" className="mt-1">
+                      <SelectValue placeholder="Selecione o tipo de segurança" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="WPA">WPA/WPA2</SelectItem>
+                      <SelectItem value="WEP">WEP</SelectItem>
+                      <SelectItem value="nopass">Sem senha</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {wifiData.security !== "nopass" && (
+                  <div>
+                    <Label htmlFor="wifiPassword" className="text-sm font-medium">
+                      Senha
+                    </Label>
+                    <Input
+                      id="wifiPassword"
+                      type="text"
+                      placeholder="Digite a senha da rede"
+                      value={wifiData.password}
+                      onChange={(e) => handleWifiDataChange("password", e.target.value)}
+                      required
+                      className="w-full mt-1"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center space-x-2">
+                  <Label htmlFor="wifiHidden" className="text-sm font-medium">
+                    Rede oculta
+                  </Label>
+                  <Switch
+                    id="wifiHidden"
+                    checked={wifiData.hidden}
+                    onCheckedChange={(checked) => handleWifiDataChange("hidden", checked)}
+                  />
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <Label htmlFor="wifiLivePreview" className="text-sm font-medium">
+                    Prévia em tempo real
+                  </Label>
+                  <Switch id="wifiLivePreview" checked={livePreview} onCheckedChange={setLivePreview} />
+                </div>
+
+                {wifiError && (
+                  <div className="p-3 bg-red-50 border border-red-200 text-red-600 rounded-md text-sm">{wifiError}</div>
+                )}
+
+                <div className="flex space-x-2">
+                  <Button
+                    type="submit"
+                    className="w-full bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-700 hover:to-blue-700 transition-all duration-300"
+                    disabled={
+                      isGenerating ||
+                      !wifiData.ssid ||
+                      (wifiData.security !== "nopass" && !wifiData.password) ||
+                      (livePreview && !!wifiQRCode)
+                    }
+                  >
+                    {isGenerating ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    Gerar QR Code Wi-Fi
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={downloadQRCode}
+                    className="flex-shrink-0"
+                    disabled={!wifiQRCode}
                   >
                     <Download className="h-4 w-4 mr-2" />
                     Salvar
@@ -842,45 +1023,63 @@ export default function QRCodeGenerator() {
           </Tabs>
         </CardContent>
         <CardFooter className="flex justify-center p-6 border-t dark:border-gray-700">
-          {activeTab === "pix"
-            ? pixQRCode && (
-                <motion.div
-                  ref={pixQrCodeRef}
-                  initial={{ scale: 0.8, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.3 }}
-                  className="p-4 bg-white rounded-lg shadow-md"
-                >
-                  <QRCodeSVG
-                    value={pixQRCode}
-                    size={size}
-                    fgColor={color}
-                    bgColor={backgroundColor}
-                    level={logoEnabled ? "H" : errorCorrection}
-                    includeMargin={true}
-                    imageSettings={imageSettings}
-                  />
-                </motion.div>
-              )
-            : qrCode && (
-                <motion.div
-                  ref={qrCodeRef}
-                  initial={{ scale: 0.8, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.3 }}
-                  className="p-4 bg-white rounded-lg shadow-md"
-                >
-                  <QRCodeSVG
-                    value={qrCode}
-                    size={size}
-                    fgColor={color}
-                    bgColor={backgroundColor}
-                    level={logoEnabled ? "H" : errorCorrection}
-                    includeMargin={true}
-                    imageSettings={imageSettings}
-                  />
-                </motion.div>
-              )}
+          {activeTab === "pix" && pixQRCode && (
+            <motion.div
+              ref={pixQrCodeRef}
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.3 }}
+              className="p-4 bg-white rounded-lg shadow-md"
+            >
+              <QRCodeSVG
+                value={pixQRCode}
+                size={size}
+                fgColor={color}
+                bgColor={backgroundColor}
+                level={logoEnabled ? "H" : errorCorrection}
+                includeMargin={true}
+                imageSettings={imageSettings}
+              />
+            </motion.div>
+          )}
+          {activeTab === "wifi" && wifiQRCode && (
+            <motion.div
+              ref={wifiQrCodeRef}
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.3 }}
+              className="p-4 bg-white rounded-lg shadow-md"
+            >
+              <QRCodeSVG
+                value={wifiQRCode}
+                size={size}
+                fgColor={color}
+                bgColor={backgroundColor}
+                level={logoEnabled ? "H" : errorCorrection}
+                includeMargin={true}
+                imageSettings={imageSettings}
+              />
+            </motion.div>
+          )}
+          {activeTab !== "pix" && activeTab !== "wifi" && qrCode && (
+            <motion.div
+              ref={qrCodeRef}
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.3 }}
+              className="p-4 bg-white rounded-lg shadow-md"
+            >
+              <QRCodeSVG
+                value={qrCode}
+                size={size}
+                fgColor={color}
+                bgColor={backgroundColor}
+                level={logoEnabled ? "H" : errorCorrection}
+                includeMargin={true}
+                imageSettings={imageSettings}
+              />
+            </motion.div>
+          )}
         </CardFooter>
       </Card>
     </div>
